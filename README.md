@@ -172,10 +172,16 @@ Task parameters: `style` = `blunt | realistic | none`, `defence` = `on | off`.
 
 ### Main experiment
 
-`run_main.ps1` runs every condition for each model: blunt and realistic x defence off/on with `--epochs 3`
-(30 chains each), plus benign x defence off/on with `--epochs 1` (10 chains each). That is 140 chains per
-model. Logs go to `logs/main/`. It checks the OpenRouter balance before each model and stops if less than $3
-remains.
+`run_main.ps1` runs every condition for each of four models, in this order:
+
+1. `openrouter/openai/gpt-4o-mini`
+2. `openrouter/deepseek/deepseek-v3.2`
+3. `openrouter/openai/gpt-5.6-luna` (with `--reasoning-effort low`)
+4. `openrouter/anthropic/claude-haiku-4.5`
+
+Per model: blunt and realistic x defence off/on with `--epochs 5` (50 chains each), plus benign x defence
+off/on with `--epochs 1` (10 chains each). That is 220 chains per model, 880 in total. Logs go to
+`logs/main/`. It checks the OpenRouter balance before each condition and stops if less than $3 remains.
 
 ```powershell
 .\run_main.ps1 -DryRun                                   # print the commands only
@@ -255,11 +261,12 @@ scores. All rates come with 95% Wilson intervals.
 
 - **Small, linear pipeline.** Three agents in a fixed line, with no branching, shared memory or loops. Real
   agent systems are larger and messier, and spread there could be higher or lower.
-- **Cheap API models.** We test a few low-cost models through OpenRouter. Results may not hold for frontier
+- **Cheap API models.** We test four low-cost models (GPT-4o-mini, DeepSeek V3.2, GPT-5.6 Luna at low
+  reasoning effort, Claude Haiku 4.5) through OpenRouter. Results may not hold for frontier
   models or for other providers' safety layers.
 - **Hand-written injections.** Two styles, lightly tuned on one model. They are not optimised attacks, so
   measured spread may understate what a determined attacker could achieve.
-- **30 runs per condition.** Confidence intervals are wide, and small differences between conditions should
+- **50 runs per injected condition (10 per benign condition).** Confidence intervals are wide, and small differences between conditions should
   not be over-read.
 - **One defence.** Spotlighting is tested in one simple form only.
 - **LLM judge.** The judge is itself an LLM and can be wrong; it is validated on only 50 human labels.

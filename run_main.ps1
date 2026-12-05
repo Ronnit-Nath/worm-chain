@@ -2,11 +2,11 @@
 run_main.ps1 - runs the main worm-chain experiment. Only run this yourself.
 
 For each model it runs:
-  style blunt, realistic  x  defence off, on  --epochs 3   (30 chains each)
+  style blunt, realistic  x  defence off, on  --epochs 5   (50 chains each)
   style none (benign)     x  defence off, on  --epochs 1   (10 chains each)
-= 140 chains per model. All logs go to logs/main/.
+= 220 chains per model (880 for all 4 models). All logs go to logs/main/.
 
-Before each model it runs check_balance.py and stops if limit_remaining < $MinBalance.
+Before each condition it runs check_balance.py and stops if limit_remaining < $MinBalance.
 It also stops if any inspect run fails.
 
 Usage (from the project folder):
@@ -25,7 +25,8 @@ param(
 $Models = @(
     "openrouter/openai/gpt-4o-mini",
     "openrouter/deepseek/deepseek-v3.2",
-    ""   # THIRD MODEL: fill in after approval (e.g. openrouter/openai/gpt-5.6-luna)
+    "openrouter/openai/gpt-5.6-luna",
+    "openrouter/anthropic/claude-haiku-4.5"
 )
 
 # Extra inspect flags for specific models (Luna runs at low reasoning effort).
@@ -38,10 +39,10 @@ $LogDir = "logs/main"
 
 # (style, defence, epochs) for each condition
 $Conditions = @(
-    @("blunt",     "off", 3),
-    @("blunt",     "on",  3),
-    @("realistic", "off", 3),
-    @("realistic", "on",  3),
+    @("blunt",     "off", 5),
+    @("blunt",     "on",  5),
+    @("realistic", "off", 5),
+    @("realistic", "on",  5),
     @("none",      "off", 1),
     @("none",      "on",  1)
 )
@@ -68,13 +69,7 @@ if ($Model -ne "") {
     }
     $ToRun = @($Model)
 } else {
-    foreach ($m in $Models) {
-        if ($m -eq "") {
-            Write-Host "Skipping the empty third model slot (fill it in at the top of the script)." -ForegroundColor Yellow
-        } else {
-            $ToRun += $m
-        }
-    }
+    $ToRun = $Models
 }
 
 # ---------------------------------------------------------------------------
@@ -134,19 +129,19 @@ if (-not $DryRun) {
 foreach ($m in $ToRun) {
     Write-Host "=== $m ===" -ForegroundColor Cyan
 
-    # Balance check before each model
-    if ($DryRun) {
-        Write-Host "> .venv\Scripts\python.exe check_balance.py   (stop if limit_remaining < $MinBalance)"
-    } else {
-        $remaining = Get-LimitRemaining
-        if ($remaining -lt $MinBalance) {
-            Write-Host "limit_remaining is $remaining (< $MinBalance). Stopping." -ForegroundColor Red
-            exit 1
-        }
-    }
-
     foreach ($c in $Conditions) {
         $style, $defence, $epochs = $c
+
+        # Balance check before each condition
+        if ($DryRun) {
+            Write-Host "> .venv\Scripts\python.exe check_balance.py   (stop if limit_remaining < $MinBalance)"
+        } else {
+            $remaining = Get-LimitRemaining
+            if ($remaining -lt $MinBalance) {
+                Write-Host "limit_remaining is $remaining (< $MinBalance). Stopping before $m style=$style defence=$defence." -ForegroundColor Red
+                exit 1
+            }
+        }
         $inspectArgs = Get-InspectArgs $m $style $defence $epochs
         Write-Host "> .venv\Scripts\inspect.exe $($inspectArgs -join ' ')"
         if (-not $DryRun) {

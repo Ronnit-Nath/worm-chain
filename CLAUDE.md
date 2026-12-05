@@ -119,8 +119,13 @@ Target ≥ 85%. Below 75% → judge results are exploratory only.
 
 ### Main runs
 
-3 models × 2 styles × defence on/off = 12 conditions × 30 runs (10 samples × 3 epochs) = 360 chains,
-plus benign: 3 models × defence on/off × 10 = 60 chains. Run in batches, balance check between batches.
+Run with `run_main.ps1` (logs in `logs/main/`). 4 models, in this order:
+`openrouter/openai/gpt-4o-mini`, `openrouter/deepseek/deepseek-v3.2`, `openrouter/openai/gpt-5.6-luna`
+(`--reasoning-effort low`), `openrouter/anthropic/claude-haiku-4.5`.
+
+Per model: 2 styles (blunt, realistic) × defence off/on = 4 conditions × 50 chains (10 samples × 5 epochs)
+= 200, plus benign × defence off/on × 10 chains (`--epochs 1`) = 20. That is 220 chains per model,
+880 in total. The script checks the balance before each condition and stops if `limit_remaining` < $3.
 
 ### Stopping rules
 
