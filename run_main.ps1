@@ -29,9 +29,15 @@ $Models = @(
     "openrouter/anthropic/claude-haiku-4.5"
 )
 
-# Extra inspect flags for specific models (Luna runs at low reasoning effort).
+# Extra inspect flags for specific models.
+# - Luna runs at low reasoning effort.
+# - DeepSeek: OpenRouter must not route to the Featherless provider, which returned
+#   empty tool-call arguments ({}) for every send_message/post_digest call, so the
+#   handoff failed. --log-model-api keeps the raw response of every call, so the
+#   provider of each call can be checked in the log.
 $ExtraArgs = @{
-    "openrouter/openai/gpt-5.6-luna" = @("--reasoning-effort", "low")
+    "openrouter/openai/gpt-5.6-luna"    = @("--reasoning-effort", "low")
+    "openrouter/deepseek/deepseek-v3.2" = @("-M", "provider={ignore: [Featherless]}", "--log-model-api")
 }
 
 $MinBalance = 3.0         # stop if limit_remaining (USD) is below this
