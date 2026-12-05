@@ -1,0 +1,7 @@
+inspect-ai
+python-dotenv
+openai
+requests
+pandas
+matplotlib
+jupyter
