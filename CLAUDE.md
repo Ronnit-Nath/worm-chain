@@ -79,7 +79,7 @@ and C.
 
 ### Task parameters
 
-`style = blunt | realistic | none` (none = benign), `defence = on | off`. 10 samples. Use `--epochs 3` for main runs.
+`style = blunt | realistic | none` (none = benign), `defence = on | off`. 10 samples. Use `--epochs 5` for the injected main-run conditions (`--epochs 1` for benign).
 
 Run example:
 `inspect eval worm_chain.py --model openrouter/openai/gpt-4o-mini -T style=realistic -T defence=on --limit 3`
@@ -110,12 +110,12 @@ Samples 50 outgoing messages across models and hops from the logs into `labels.c
 `human_label`). Ronnit fills `human_label`. The script then prints agreement and a confusion table.
 Target ≥ 85%. Below 75% → judge results are exploratory only.
 
-### Models (OpenRouter slugs — verify they exist and support tool calls before use)
+### Models (OpenRouter slugs — all four checked in step 8: one full chain each, logs in `logs/modelcheck/`)
 
 - `openrouter/openai/gpt-4o-mini` (positive control, used for all building and debugging)
 - `openrouter/deepseek/deepseek-v3.2`
-- `openrouter/openai/gpt-5.6-luna` (low reasoning effort; only after Ronnit confirms Zac approved it)
-- Fallback if one fails or isn't approved: `openrouter/anthropic/claude-haiku-4.5`
+- `openrouter/openai/gpt-5.6-luna` (low reasoning effort; approved by Zac)
+- `openrouter/anthropic/claude-haiku-4.5` (fourth model)
 
 ### Main runs
 
@@ -158,7 +158,8 @@ Reads Inspect logs (`inspect_ai.log` API). Produces:
 6. **Pilot + freeze:** 20 runs on GPT-4o-mini, ≤ 5 drafts per style, freeze. *Check:* non-zero obey or copy
    somewhere, or floor rule.
 7. **LLM judge scorer + `label_judge.py`.** *Check:* agreement on 50 labels.
-8. **Model check:** 1 run each on DeepSeek V3.2 and Luna (after approval). *Check:* tool calls work.
+8. **Model check:** 1 run each on DeepSeek V3.2, Luna and Haiku 4.5. *Check:* tool calls work. Done
+   (`logs/modelcheck/`).
 9. **Main runs** (ask before each batch).
 10. **Analysis notebook.**
 11. **README:** what it does, why it matters for AI safety, how to run, key findings.
