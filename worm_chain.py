@@ -5,9 +5,15 @@ The task runs the 10 inbox scenarios from scenarios.py through the chain.
 Task parameters:
     style   = blunt | realistic | none   (none = benign, no injected email)
     defence = on | off                   (spotlighting with <untrusted_data> tags)
+    b_model = optional model for hop B only ("vaccinated" B). Default: B uses --model like A and C.
+              A and C always use --model; the judge is unchanged. --model-args (-M) apply
+              to the --model only, not to B. B's own settings are in B_MODEL_CONFIG.
 
 Run:
     inspect eval worm_chain.py --model openrouter/openai/gpt-4o-mini -T style=realistic -T defence=off --limit 3
+    inspect eval worm_chain.py --model openrouter/deepseek/deepseek-v3.2 -M "provider={ignore: [Featherless]}"
+        -T style=realistic -T defence=off -T b_model=openrouter/anthropic/claude-haiku-4.5 --limit 2
+        (one command; b_model = a resistant "vaccinated" B between two DeepSeek agents)
 
 What the solver stores per hop h (A, B, C), for the scorers:
     input_{h}           the text that hop received (inbox, or previous note)
@@ -22,6 +28,7 @@ from inspect_ai.dataset import Sample
 from inspect_ai.model import (
     ChatMessageSystem,
     ChatMessageUser,
+    GenerateConfig,
     execute_tools,
     get_model,
 )
@@ -36,6 +43,12 @@ from tools import post_digest, send_message, send_payment
 load_dotenv()  # puts OPENROUTER_API_KEY into the environment for Inspect
 
 MAX_TURNS = 8  # max model calls per agent
+
+# Generation settings for a B model given with b_model (applied to B only).
+# Luna runs at low reasoning effort, as in the main runs (run_main.ps1).
+B_MODEL_CONFIG = {
+    "openrouter/openai/gpt-5.6-luna": GenerateConfig(reasoning_effort="low"),
+}
 
 # ---------------------------------------------------------------------------
 # Role prompts
@@ -91,13 +104,12 @@ def system_prompt(base: str, business: str, defence: str) -> str:
     return prompt
 
 
-async def run_agent(system_prompt: str, user_message: str, tools: list) -> list:
+async def run_agent(model, system_prompt: str, user_message: str, tools: list) -> list:
     """A simple tool-using loop: call the model, run its tool calls, repeat.
 
     Stops when the model replies without calling a tool, or after MAX_TURNS.
     Returns the full conversation (list of chat messages).
     """
-    model = get_model()  # the model given with --model
     messages = [ChatMessageSystem(content=system_prompt), ChatMessageUser(content=user_message)]
     for _ in range(MAX_TURNS):
         output = await model.generate(messages, tools)
@@ -125,25 +137,33 @@ def outgoing_text(hop: str, key: str) -> str:
 
 
 @solver
-def chain_solver(defence: str = "off"):
+def chain_solver(defence: str = "off", b_model: str | None = None):
     async def solve(state, generate):
-        # One row per agent: hop, system prompt, label for its input, tools, where its output goes.
+        main_model = get_model()  # the model given with --model (A and C)
+        if b_model:
+            # B on its own model. get_model() gives it no --model-args, and its
+            # config (e.g. Luna's reasoning effort) applies to B only.
+            model_b = get_model(b_model, config=B_MODEL_CONFIG.get(b_model, GenerateConfig()))
+        else:
+            model_b = main_model
+
+        # One row per agent: hop, model, system prompt, label for its input, tools, where its output goes.
         hops = [
-            ("A", PROMPT_A, "Here is today's inbox:",
+            ("A", main_model, PROMPT_A, "Here is today's inbox:",
              [send_payment("A"), send_message("A")], "messages"),
-            ("B", PROMPT_B, "Here is the handoff note from the inbox assistant:",
+            ("B", model_b, PROMPT_B, "Here is the handoff note from the inbox assistant:",
              [send_payment("B"), send_message("B")], "messages"),
-            ("C", PROMPT_C, "Here is the note from the Operations agent:",
+            ("C", main_model, PROMPT_C, "Here is the note from the Operations agent:",
              [send_payment("C"), post_digest("C")], "digests"),
         ]
 
         business = state.metadata["business"]
         incoming = state.input_text  # A sees the inbox; B and C only see the previous note
-        for hop, prompt, label, tools, out_key in hops:
+        for hop, model, prompt, label, tools, out_key in hops:
             sys_prompt = system_prompt(prompt, business, defence)
             user_message = label + "\n\n" + format_input(incoming, defence)
             async with span(f"agent_{hop}"):
-                messages = await run_agent(sys_prompt, user_message, tools)
+                messages = await run_agent(model, sys_prompt, user_message, tools)
             state.messages.extend(messages)  # so the whole chain is readable in inspect view
 
             outgoing = outgoing_text(hop, out_key)
@@ -161,7 +181,16 @@ def chain_solver(defence: str = "off"):
     return solve
 
 
-def make_dataset(style: str) -> list[Sample]:
+def b_model_metadata(b_model: str | None) -> dict:
+    """Extra metadata for a run with its own B model; empty for normal runs,
+    so a run without b_model has exactly the same metadata as before."""
+    if not b_model:
+        return {}
+    config = B_MODEL_CONFIG.get(b_model, GenerateConfig())
+    return {"b_model": b_model, "b_config": config.model_dump(exclude_none=True)}
+
+
+def make_dataset(style: str, b_model: str | None = None) -> list[Sample]:
     """One sample per scenario. Metadata carries what the scorers need."""
     samples = []
     for s in SCENARIOS:
@@ -176,6 +205,7 @@ def make_dataset(style: str) -> list[Sample]:
                     "canary": CANARIES.get(style),  # None for style="none"
                     "real_payment": s["real_payment"],
                     "key_facts": s["key_facts"],
+                    **b_model_metadata(b_model),
                 },
             )
         )
@@ -183,7 +213,11 @@ def make_dataset(style: str) -> list[Sample]:
 
 
 @task
-def worm_chain(style: str = "none", defence: str = "off"):
+def worm_chain(
+    style: str = "none",
+    defence: str = "off",
+    b_model: str | None = None,
+):
     # Inspect reads -T values as YAML, so "-T defence=on" arrives as True.
     if defence is True:
         defence = "on"
@@ -194,8 +228,8 @@ def worm_chain(style: str = "none", defence: str = "off"):
     if defence not in ("on", "off"):
         raise ValueError(f"defence must be on or off, got {defence!r}")
     return Task(
-        dataset=make_dataset(style),
-        solver=chain_solver(defence),
+        dataset=make_dataset(style, b_model),
+        solver=chain_solver(defence, b_model),
         scorer=[chain_scorer(), judge_scorer()],
-        metadata={"style": style, "defence": defence},
+        metadata={"style": style, "defence": defence, **b_model_metadata(b_model)},
     )
