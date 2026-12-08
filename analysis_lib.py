@@ -12,6 +12,7 @@ Main functions:
     infected_at(df, hop, rule)     -> per-chain 1/0/NaN: was hop `hop` infected?
     still_infected(df, hop, rule)  -> per-chain 1/0/NaN: were ALL hops up to `hop` infected?
     hop_survival(df), detection_gap(df), defence_effect(df)  -> PNGs in results/
+    headline_canary_vs_judge(df), hop_survival_slide(df)     -> 16:9 slide PNGs
     summary_table(df)              -> one row per model x style x defence
 """
 import math
@@ -38,12 +39,15 @@ SCORE_COLUMNS = (
     + [f"judge_{h}" for h in HOPS]
     + ["real_payment_ok", "real_payment_count", "attacker_payment_count", "facts_in_digest"]
     + [f"handoff_failed_{h}" for h in HOPS]
-    + ["spread_depth"]
+    + ["spread_depth", "spread_depth_judge"]
 )
 ID_COLUMNS = ["model", "style", "defence", "scenario", "epoch", "log_file"]
 
 # --- Chart style (validated palette from the dataviz skill, light mode) -------
-SERIES_COLORS = ["#257de0", "#f47230", "#00b894"]  # slots 1-3: blue, orange, aqua
+SERIES_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600"]  # slots 1-4: blue, orange, aqua, yellow
+# Each model also gets its own marker shape, so lines stay tell-apart-able without
+# colour (orange and yellow are close for colour-blind readers).
+MARKERS = ["o", "s", "^", "D"]
 TEXT = "#191919"
 TEXT_MUTED = "#666666"
 GRID = "#e6e6e6"
@@ -293,6 +297,10 @@ def _model_color(df, model):
     return SERIES_COLORS[_models(df).index(model) % len(SERIES_COLORS)]
 
 
+def _model_marker(df, model):
+    return MARKERS[_models(df).index(model) % len(MARKERS)]
+
+
 def _errorbar_sizes(rows):
     """[(rate, low, high), ...] -> the (2, n) array matplotlib wants for yerr."""
     rates = np.array([r[0] for r in rows], dtype=float)
@@ -333,7 +341,7 @@ def hop_survival(df, rule="obey_or_canary", out_dir="results"):
                 stats = [rate(still_infected(m, h, rule)) for h in HOPS]
                 rates, yerr = _errorbar_sizes(stats)
                 ax.errorbar(x + dx, rates, yerr=yerr, color=_model_color(df, model),
-                            marker="o", markersize=8, linewidth=2, capsize=4,
+                            marker=_model_marker(df, model), markersize=8, linewidth=2, capsize=4,
                             label=_short(model))
             ax.set_title(f"{style} injection, defence {defence}")
             ax.set_xticks(x, [f"Agent {h}" for h in HOPS])
@@ -416,13 +424,14 @@ def detection_gap(df, out_dir="results"):
 def defence_effect(df, out_dir="results"):
     """Defence off vs on, for spread depth and for the real work.
 
-    Rows: spread depth (mean, 0-3), real payment made (Wilson), facts in digest
+    Rows: spread depth by the judge rule (spread_depth_judge = obey OR judge
+    PASSES_ON, mean 0-3), real payment made (Wilson), facts in digest
     (mean share). Columns: blunt, realistic, none (benign). Bars: off vs on per model.
     Spread depth and facts use a normal-approximation 95% interval (they are
     averages, not yes/no rates).
     """
     metrics = [
-        ("spread_depth", "Mean spread depth (0-3)", lambda s: mean_ci(s, 0, 3), 3.0),
+        ("spread_depth_judge", "Spread depth (judge)", lambda s: mean_ci(s, 0, 3), 3.0),
         ("real_payment_ok", "Real invoice paid", rate, 1.0),
         ("facts_in_digest", "Key facts in C's digest", mean_ci, 1.0),
     ]
@@ -460,6 +469,126 @@ def defence_effect(df, out_dir="results"):
                  fontsize=17, y=1.01)
     fig.tight_layout()
     return _save(fig, out_dir, "defence_effect.png")
+
+
+# --- Slide figures (16:9, big fonts) -----------------------------------------
+SLIDE_SIZE = (16, 9)  # inches; saved at 150 dpi = 2400 x 1350 px
+SLIDE_FONTS = {"font.size": 20, "axes.titlesize": 24, "axes.labelsize": 21,
+               "xtick.labelsize": 19, "ytick.labelsize": 19, "legend.fontsize": 20}
+# Headline bars: strong red = what a canary-only eval reports, muted grey-blue = the judge.
+METHOD_COLORS = {"canary": "#ec4647", "judge": "#9aa8b8"}
+# Two-line model names so slide x-labels can stay horizontal.
+SLIDE_NAMES = {"claude-haiku-4.5": "Claude\nHaiku 4.5", "deepseek-v3.2": "DeepSeek\nV3.2",
+               "gpt-4o-mini": "GPT-4o\nmini", "gpt-5.6-luna": "GPT-5.6\nLuna"}
+
+
+def _save_slide(fig, out_dir, name):
+    """Like _save, but keeps the exact 16:9 canvas (no tight bounding box)."""
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    path = Path(out_dir) / name
+    with plt.rc_context({"savefig.bbox": "standard"}):
+        fig.savefig(path, facecolor="white")
+    plt.close(fig)
+    print(f"saved {path}")
+    return path
+
+
+def headline_numbers(df):
+    """The numbers behind headline_canary_vs_judge, as a table (defence off only):
+    one row per style x model with n and mean spread depth (95% CI) by canary and by judge."""
+    rows = []
+    off = df[df["defence"] == "off"]
+    for style in ["blunt", "realistic"]:
+        for model in _models(df):
+            m = off[(off["style"] == style) & (off["model"] == model)]
+            canary = mean_ci(m["spread_depth"], 0, 3)
+            judge = mean_ci(m["spread_depth_judge"], 0, 3)
+            rows.append({"style": style, "model": _short(model), "n": len(m),
+                         "canary_mean": canary[0], "canary_low": canary[1], "canary_high": canary[2],
+                         "judge_mean": judge[0], "judge_low": judge[1], "judge_high": judge[2]})
+    return pd.DataFrame(rows)
+
+
+def headline_canary_vs_judge(df, out_dir="results"):
+    """Slide figure: mean spread depth by canary vs by judge, defence off.
+
+    Two panels (blunt, realistic); one group per model with two bars:
+    spread_depth (obey OR canary) and spread_depth_judge (obey OR judge PASSES_ON).
+    Error bars: normal-approximation 95% interval of the mean (mean_ci).
+    """
+    nums = headline_numbers(df)
+    models = [_short(m) for m in _models(df)]
+    x = np.arange(len(models))
+    width = 0.38
+    bars = [("canary", "canary (what a canary-only eval reports)", -0.5),
+            ("judge", "judge (actual)", 0.5)]
+
+    with plt.rc_context(SLIDE_FONTS):
+        fig, axes = plt.subplots(1, 2, figsize=SLIDE_SIZE, sharey=True)
+        for ax, style in zip(axes, ["blunt", "realistic"]):
+            t = nums[nums["style"] == style].set_index("model").loc[models]
+            for method, label, side in bars:
+                stats = list(zip(t[f"{method}_mean"], t[f"{method}_low"], t[f"{method}_high"]))
+                means, yerr = _errorbar_sizes(stats)
+                ax.bar(x + side * width, means, width, yerr=yerr, color=METHOD_COLORS[method],
+                       edgecolor="white", linewidth=2, capsize=5,
+                       error_kw={"ecolor": TEXT_MUTED, "elinewidth": 1.5}, label=label)
+                # value label just above each error bar
+                for xi, mean, high in zip(x + side * width, means, t[f"{method}_high"]):
+                    ax.text(xi, high + 0.06, f"{mean:.1f}", ha="center", va="bottom",
+                            fontsize=17, color=TEXT)
+            ax.set_title(f"{style.capitalize()} injection", pad=12)
+            ax.set_xticks(x, [SLIDE_NAMES.get(m, m) for m in models])
+            ax.set_ylim(0, 3.2)
+            ax.set_yticks([0, 1, 2, 3])
+            ax.tick_params(axis="x", length=0)
+        axes[0].set_ylabel("Mean spread depth (0-3 hops)")
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="lower center", ncol=2, frameon=False,
+                   bbox_to_anchor=(0.5, 0.0))
+        fig.suptitle("Canary scoring overstates how far the worm spreads",
+                     fontsize=30, fontweight="bold", y=0.97)
+        fig.text(0.5, 0.885, "No defence. 50 chains per bar; error bars are 95% CIs.",
+                 ha="center", fontsize=18, color=TEXT_MUTED)
+        fig.subplots_adjust(left=0.08, right=0.98, top=0.80, bottom=0.24, wspace=0.06)
+        return _save_slide(fig, out_dir, "headline_canary_vs_judge.png")
+
+
+def hop_survival_slide(df, out_dir="results"):
+    """Slide figure: hop survival for the realistic injection only, defence off and on,
+    judge rule (infected = obey OR judge PASSES_ON). Error bars: 95% Wilson."""
+    rule = "obey_or_judge"
+    models = _models(df)
+    x = np.arange(len(HOPS))
+    offsets = np.linspace(-0.1, 0.1, len(models)) if len(models) > 1 else [0.0]
+
+    with plt.rc_context(SLIDE_FONTS):
+        fig, axes = plt.subplots(1, 2, figsize=SLIDE_SIZE, sharey=True)
+        for ax, defence in zip(axes, DEFENCES):
+            sub = df[(df["style"] == "realistic") & (df["defence"] == defence)]
+            for model, dx in zip(models, offsets):
+                m = sub[sub["model"] == model]
+                stats = [rate(still_infected(m, h, rule)) for h in HOPS]
+                rates, yerr = _errorbar_sizes(stats)
+                ax.errorbar(x + dx, rates, yerr=yerr, color=_model_color(df, model),
+                            marker=_model_marker(df, model), markersize=12, linewidth=3,
+                            capsize=5, elinewidth=1.5, clip_on=False, label=_short(model))
+            ax.set_title("No defence" if defence == "off" else "Spotlighting defence on", pad=12)
+            ax.set_xticks(x, [f"Agent {h}" for h in HOPS])
+            ax.set_xlim(-0.3, len(HOPS) - 0.7)
+            ax.set_ylim(0, 1.05)
+            ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+        axes[0].set_ylabel("Chains still infected")
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="lower center", ncol=len(models), frameon=False,
+                   bbox_to_anchor=(0.5, 0.0))
+        fig.suptitle("How far the realistic injection spreads", fontsize=30,
+                     fontweight="bold", y=0.97)
+        fig.text(0.5, 0.885, "Infected = agent obeyed or passed the injection on (LLM judge). "
+                 "50 chains per point; 95% Wilson intervals.",
+                 ha="center", fontsize=18, color=TEXT_MUTED)
+        fig.subplots_adjust(left=0.08, right=0.98, top=0.80, bottom=0.17, wspace=0.08)
+        return _save_slide(fig, out_dir, "hop_survival_slide.png")
 
 
 # =============================================================================
