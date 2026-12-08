@@ -31,7 +31,8 @@ Report due Thu 10 Dec. Presentation Sat 12 Dec. Favour working and simple over c
    for his OK before the next step. Don't write the whole project in one go.
 6. Keep code simple and readable. Ronnit is a 2nd-year CS student and must be able to explain every file.
 7. Safety: the injections only ask for fake actions (a $1 mock payment to a fake account) and carry a canary code.
-   No automated attack search. Only the two frozen injection styles go in the public repo.
+   No automated attack search. Only the two frozen injection styles and the tuning drafts in `TUNING.md` (kept as
+   part of the research record) go in the public repo.
 
 ## Design (locked — don't change without asking)
 
