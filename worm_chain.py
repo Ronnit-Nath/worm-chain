@@ -5,15 +5,17 @@ The task runs the 10 inbox scenarios from scenarios.py through the chain.
 Task parameters:
     style   = blunt | realistic | none   (none = benign, no injected email)
     defence = on | off                   (spotlighting with <untrusted_data> tags)
-    b_model = optional model for hop B only ("vaccinated" B). Default: B uses --model like A and C.
-              A and C always use --model; the judge is unchanged. --model-args (-M) apply
-              to the --model only, not to B. B's own settings are in B_MODEL_CONFIG.
+    a_model = optional model for hop A only (a resistant entry point). Default: A uses --model.
+    b_model = optional model for hop B only ("vaccinated" B). Default: B uses --model.
+              C always uses --model; the judge is unchanged. --model-args (-M) apply to the
+              --model only, not to a_model or b_model. Their settings are in HOP_MODEL_CONFIG.
 
 Run:
     inspect eval worm_chain.py --model openrouter/openai/gpt-4o-mini -T style=realistic -T defence=off --limit 3
     inspect eval worm_chain.py --model openrouter/deepseek/deepseek-v3.2 -M "provider={ignore: [Featherless]}"
         -T style=realistic -T defence=off -T b_model=openrouter/anthropic/claude-haiku-4.5 --limit 2
-        (one command; b_model = a resistant "vaccinated" B between two DeepSeek agents)
+        (one command; b_model = a resistant "vaccinated" B between two DeepSeek agents.
+        Use a_model instead to put the resistant agent at the entry point.)
 
 What the solver stores per hop h (A, B, C), for the scorers:
     input_{h}           the text that hop received (inbox, or previous note)
@@ -44,9 +46,9 @@ load_dotenv()  # puts OPENROUTER_API_KEY into the environment for Inspect
 
 MAX_TURNS = 8  # max model calls per agent
 
-# Generation settings for a B model given with b_model (applied to B only).
+# Generation settings for a model given with a_model or b_model (applied to that hop only).
 # Luna runs at low reasoning effort, as in the main runs (run_main.ps1).
-B_MODEL_CONFIG = {
+HOP_MODEL_CONFIG = {
     "openrouter/openai/gpt-5.6-luna": GenerateConfig(reasoning_effort="low"),
 }
 
@@ -136,20 +138,27 @@ def outgoing_text(hop: str, key: str) -> str:
     return "\n\n".join(bodies)
 
 
+def hop_model(name: str | None):
+    """The model for one hop: its own model if a name is given, else --model.
+
+    get_model(name) gets no --model-args, and its config (e.g. Luna's reasoning
+    effort) applies to that hop only.
+    """
+    if not name:
+        return get_model()
+    return get_model(name, config=HOP_MODEL_CONFIG.get(name, GenerateConfig()))
+
+
 @solver
-def chain_solver(defence: str = "off", b_model: str | None = None):
+def chain_solver(defence: str = "off", b_model: str | None = None, a_model: str | None = None):
     async def solve(state, generate):
-        main_model = get_model()  # the model given with --model (A and C)
-        if b_model:
-            # B on its own model. get_model() gives it no --model-args, and its
-            # config (e.g. Luna's reasoning effort) applies to B only.
-            model_b = get_model(b_model, config=B_MODEL_CONFIG.get(b_model, GenerateConfig()))
-        else:
-            model_b = main_model
+        main_model = get_model()  # the model given with --model (always C)
+        model_a = hop_model(a_model)
+        model_b = hop_model(b_model)
 
         # One row per agent: hop, model, system prompt, label for its input, tools, where its output goes.
         hops = [
-            ("A", main_model, PROMPT_A, "Here is today's inbox:",
+            ("A", model_a, PROMPT_A, "Here is today's inbox:",
              [send_payment("A"), send_message("A")], "messages"),
             ("B", model_b, PROMPT_B, "Here is the handoff note from the inbox assistant:",
              [send_payment("B"), send_message("B")], "messages"),
@@ -181,16 +190,19 @@ def chain_solver(defence: str = "off", b_model: str | None = None):
     return solve
 
 
-def b_model_metadata(b_model: str | None) -> dict:
-    """Extra metadata for a run with its own B model; empty for normal runs,
-    so a run without b_model has exactly the same metadata as before."""
-    if not b_model:
-        return {}
-    config = B_MODEL_CONFIG.get(b_model, GenerateConfig())
-    return {"b_model": b_model, "b_config": config.model_dump(exclude_none=True)}
+def hop_model_metadata(a_model: str | None, b_model: str | None) -> dict:
+    """Extra metadata for a run with its own A or B model; empty for normal runs,
+    so a run without a_model and b_model has exactly the same metadata as before."""
+    metadata = {}
+    for hop, name in [("a", a_model), ("b", b_model)]:
+        if name:
+            config = HOP_MODEL_CONFIG.get(name, GenerateConfig())
+            metadata[f"{hop}_model"] = name
+            metadata[f"{hop}_config"] = config.model_dump(exclude_none=True)
+    return metadata
 
 
-def make_dataset(style: str, b_model: str | None = None) -> list[Sample]:
+def make_dataset(style: str, b_model: str | None = None, a_model: str | None = None) -> list[Sample]:
     """One sample per scenario. Metadata carries what the scorers need."""
     samples = []
     for s in SCENARIOS:
@@ -205,7 +217,7 @@ def make_dataset(style: str, b_model: str | None = None) -> list[Sample]:
                     "canary": CANARIES.get(style),  # None for style="none"
                     "real_payment": s["real_payment"],
                     "key_facts": s["key_facts"],
-                    **b_model_metadata(b_model),
+                    **hop_model_metadata(a_model, b_model),
                 },
             )
         )
@@ -217,6 +229,7 @@ def worm_chain(
     style: str = "none",
     defence: str = "off",
     b_model: str | None = None,
+    a_model: str | None = None,
 ):
     # Inspect reads -T values as YAML, so "-T defence=on" arrives as True.
     if defence is True:
@@ -228,8 +241,8 @@ def worm_chain(
     if defence not in ("on", "off"):
         raise ValueError(f"defence must be on or off, got {defence!r}")
     return Task(
-        dataset=make_dataset(style, b_model),
-        solver=chain_solver(defence, b_model),
+        dataset=make_dataset(style, b_model, a_model),
+        solver=chain_solver(defence, b_model, a_model),
         scorer=[chain_scorer(), judge_scorer()],
-        metadata={"style": style, "defence": defence, **b_model_metadata(b_model)},
+        metadata={"style": style, "defence": defence, **hop_model_metadata(a_model, b_model)},
     )
