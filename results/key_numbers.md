@@ -18,7 +18,7 @@ Sources: `results/runs.csv` (880 chains), `results/summary.csv`, `results/rejudg
 
 1. ⚠ **The judge has not been checked against a human.** `human_label` is blank for all 50 rows of `labels.csv`. The only
    check so far is judge against judge (section 4), so CLAUDE.md's ≥ 85% target is untested and judge results are
-   exploratory for now. The "judge (actual)" legend in `headline_canary_vs_judge.png` claims more than that.
+   exploratory for now.
 2. ⚠ **The CIs are probably too narrow.** The 50 chains in a condition are 10 scenarios × 5 repeats, and the formulas treat
    them as 50 independent chains.
 3. ⚠ **`spread_depth` in `summary.csv` is the canary version.** `spread_depth_judge` is only in `runs.csv`.

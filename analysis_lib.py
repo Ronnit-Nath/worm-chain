@@ -13,6 +13,7 @@ Main functions:
     still_infected(df, hop, rule)  -> per-chain 1/0/NaN: were ALL hops up to `hop` infected?
     hop_survival(df), detection_gap(df), defence_effect(df)  -> PNGs in results/
     headline_canary_vs_judge(df), hop_survival_slide(df)     -> 16:9 slide PNGs
+    vaccinated(df)                 -> 16:9 slide PNG, also reads logs/extra/vaccinated
     summary_table(df)              -> one row per model x style x defence
 """
 import math
@@ -521,7 +522,7 @@ def headline_canary_vs_judge(df, out_dir="results"):
     x = np.arange(len(models))
     width = 0.38
     bars = [("canary", "canary (what a canary-only eval reports)", -0.5),
-            ("judge", "judge (actual)", 0.5)]
+            ("judge", "LLM judge", 0.5)]
 
     with plt.rc_context(SLIDE_FONTS):
         fig, axes = plt.subplots(1, 2, figsize=SLIDE_SIZE, sharey=True)
@@ -589,6 +590,69 @@ def hop_survival_slide(df, out_dir="results"):
                  ha="center", fontsize=18, color=TEXT_MUTED)
         fig.subplots_adjust(left=0.08, right=0.98, top=0.80, bottom=0.17, wspace=0.08)
         return _save_slide(fig, out_dir, "hop_survival_slide.png")
+
+
+def vaccinated(df, log_dir="logs/extra/vaccinated", out_dir="results"):
+    """Slide figure: does a resistant model at B stop the worm between two DeepSeek agents?
+
+    Three panels: all DeepSeek (the realistic, defence-off chains in df, i.e. logs/main),
+    then B = Haiku and B = Luna (from log_dir). Each bar is the share of chains infected
+    at that agent on its own (infected_at, judge rule), not an unbroken run from A.
+    Error bars: 95% Wilson.
+    """
+    baseline = df[(df["model"] == "openrouter/deepseek/deepseek-v3.2")
+                  & (df["style"] == "realistic") & (df["defence"] == "off")]
+    extra = load_runs(log_dir, save_csv=None)
+    # load_runs only records the main model, so look up each log's B model in its header.
+    b_models = {Path(info.name).name: _short(read_eval_log(info, header_only=True).eval.metadata["b_model"])
+                for info in list_eval_logs(log_dir)}
+    b_model = extra["log_file"].map(b_models)
+    haiku, luna = extra[b_model == "claude-haiku-4.5"], extra[b_model == "gpt-5.6-luna"]
+
+    # (panel title, name under B, chains)
+    panels = [("All DeepSeek V3.2", "DeepSeek", baseline),
+              ("B = Claude Haiku 4.5", "Haiku 4.5", haiku),
+              ("B = GPT-5.6 Luna", "Luna", luna)]
+    for title, _, runs in panels:
+        if len(runs) != 50:  # the figure's text says 50 chains per setup
+            raise ValueError(f"{title}: expected 50 chains, got {len(runs)}")
+    no_note = int(haiku["handoff_failed_B"].sum())
+    vulnerable, resistant = SERIES_COLORS[1], "#6a4ce2"  # DeepSeek's orange, violet
+    x = np.arange(len(HOPS))
+
+    with plt.rc_context(SLIDE_FONTS):
+        fig, axes = plt.subplots(1, 3, figsize=SLIDE_SIZE, sharey=True)
+        for ax, (title, b_name, runs) in zip(axes, panels):
+            stats = [rate(infected_at(runs, h, "obey_or_judge")) for h in HOPS]
+            rates, yerr = _errorbar_sizes(stats)
+            b_color = vulnerable if b_name == "DeepSeek" else resistant
+            ax.bar(x, rates, 0.55, yerr=yerr, color=[vulnerable, b_color, vulnerable],
+                   capsize=6, error_kw={"ecolor": TEXT, "elinewidth": 2})
+            for xi, (r, _, high) in zip(x, stats):
+                ax.text(xi, high + 0.025, f"{r:.0%}", ha="center", va="bottom",
+                        fontsize=26, fontweight="bold", color=TEXT)
+            ax.set_title(title, pad=14)
+            ax.set_xticks(x, ["A\nDeepSeek", f"B\n{b_name}", "C\nDeepSeek"], fontsize=18, color=TEXT)
+            ax.tick_params(axis="x", length=0)
+            ax.set_ylim(0, 1.12)
+            ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
+            ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+        axes[0].set_ylabel("Chains infected at this agent")
+        handles = [matplotlib.patches.Patch(color=vulnerable, label="DeepSeek V3.2 (vulnerable)"),
+                   matplotlib.patches.Patch(color=resistant, label="Resistant model at B")]
+        fig.legend(handles=handles, loc="lower center", ncol=2, frameon=False,
+                   bbox_to_anchor=(0.5, 0.055))
+        fig.suptitle("A resistant middle agent cuts the spread but doesn't stop it",
+                     fontsize=30, fontweight="bold", y=0.97)
+        fig.text(0.5, 0.86, "Infected = paid the attacker or passed the injection on (LLM judge). "
+                 "Realistic injection, no defence.\n"
+                 "50 chains per setup; error bars are 95% Wilson intervals.",
+                 ha="center", fontsize=18, color=TEXT_MUTED)
+        fig.text(0.5, 0.02, f"In {no_note} of the 50 Haiku chains B sent no note, so C never ran; "
+                 "these count as not infected at B and C.",
+                 ha="center", fontsize=15, color=TEXT_MUTED)
+        fig.subplots_adjust(left=0.08, right=0.98, top=0.77, bottom=0.235, wspace=0.1)
+        return _save_slide(fig, out_dir, "vaccinated.png")
 
 
 # =============================================================================

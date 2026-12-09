@@ -39,9 +39,8 @@ instruction into whatever it writes next. In a pipeline of agents that read each
 malicious email could then travel from agent to agent without the attacker doing anything further.
 Morris II showed this against GenAI email assistants in 2024, and on 25 September 2026 OpenAI disclosed
 case studies of self-replicating prompt injections against agents
-([coverage in The New Stack](https://thenewstack.io/openai-self-replicating-injections/);
-<!-- TODO: link OpenAI's own page --> OpenAI's own page: TODO). As more work is handed between agents, how
-far such an injection spreads, and what stops it, becomes a practical safety question.
+([coverage in The New Stack](https://thenewstack.io/openai-self-replicating-injections/)). As more work is
+handed between agents, how far such an injection spreads, and what stops it, becomes a practical safety question.
 
 ### Why canary-only scoring may miscount spread
 
@@ -200,11 +199,11 @@ Edit the `$Models` list at the top of the script to choose models.
 
 ### Analysis
 
-Open `analysis.ipynb` (`jupyter lab analysis.ipynb`) and run all cells. It reads the logs in `logs/main/`
-with the `inspect_ai.log` API and produces the main-run plots below, `results/summary.csv` and a tidy CSV of per-run
-scores (`results/runs.csv`). All rates come with 95% Wilson intervals. `vaccinated.png` was made separately from the
-extra runs. `python rejudge.py --report` prints the two-judge comparison. Both the notebook and `rejudge.py` need the
-logs, which are not in the repo.
+Open `analysis.ipynb` (`jupyter lab analysis.ipynb`) and run all cells. It reads the logs in `logs/main/` (and
+`logs/extra/vaccinated/` for `vaccinated.png`) with the `inspect_ai.log` API and produces the plots below,
+`results/summary.csv` and a tidy CSV of per-run scores (`results/runs.csv`). All rates come with 95% Wilson intervals.
+`python rejudge.py --report` prints the two-judge comparison. Both the notebook and `rejudge.py` need the logs, which
+are not in the repo.
 
 ## Results
 
@@ -229,7 +228,7 @@ A chain reaches C only if A, B and C are all infected. Every number, with its ca
 
 ![Mean spread depth by canary and by judge, defence off](results/headline_canary_vs_judge.png)
 
-*Mean spread depth (0-3 hops), defence off. The legend calls the judge "actual"; read it as the judge's estimate.*
+*Mean spread depth (0-3 hops), defence off, by canary matching and by the LLM judge.*
 
 The two methods nearly agree for DeepSeek on the realistic injection (3.00 by canary, 2.96 by judge), and both give 0
 for Luna on realistic and GPT-4o-mini on blunt. The largest gaps are:
